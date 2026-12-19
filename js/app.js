@@ -81,20 +81,23 @@ new ResizeObserver(resize).observe($('view'));
 /* ---------- data ---------- */
 function status(msg, bad) { const s = $('status'); s.textContent = msg; s.className = 'note' + (bad ? ' err' : ''); }
 
-function parseTLE(text) {
-  const L = text.split(/\r?\n/).map(s => s.trimEnd()).filter(Boolean), out = [];
-  for (let i = 0; i + 2 < L.length; i += 3) {
-    const l1 = L[i + 1], l2 = L[i + 2];
-    if (!l1.startsWith('1 ') || !l2.startsWith('2 ')) { i -= 2; continue; }   // resync on malformed block
-    let rec; try { rec = satellite.twoline2satrec(l1, l2); } catch { continue; }
-    const yy = +l1.slice(18, 20), year = yy < 57 ? 2000 + yy : 1900 + yy;
-    out.push({
-      name: L[i].replace(/^0 /, '').trim(), l1, l2, rec,
-      norad: +l1.slice(2, 7), intl: l1.slice(9, 17).trim(),
-      epoch: Date.UTC(year, 0, 1) + (+l1.slice(20, 32) - 1) * 864e5,
-      incl: +l2.slice(8, 16), raan: +l2.slice(17, 25), ecc: +('0.' + l2.slice(26, 33).trim()),
-      argp: +l2.slice(34, 42), revs: +l2.slice(52, 63)
-    });
+const STR_COLS = new Set(['OBJECT_NAME', 'OBJECT_ID', 'EPOCH', 'CENTER_NAME', 'REF_FRAME', 'TIME_SYSTEM', 'MEAN_ELEMENT_THEORY', 'CLASSIFICATION_TYPE', 'ORIGINATOR', 'CREATION_DATE', 'CCSDS_OMM_VERS', 'COMMENT']);
+function splitCSV(line) {
+  const out = []; let cur = '', q = false;
+  for (const ch of line) { if (ch === '"') q = !q; else if (ch === ',' && !q) { out.push(cur); cur = ''; } else cur += ch; }
+  out.push(cur); return out;
+}
+function parseCSV(text) {                                   // CelesTrak GP in OMM/CSV (TLE can't hold 6-digit catalog numbers)
+  const L = text.split(/\r?\n/).filter(Boolean), out = [];
+  if (L.length < 2 || !satellite.json2satrec) return out;
+  const H = splitCSV(L[0]);
+  for (let i = 1; i < L.length; i++) {
+    const v = splitCSV(L[i]); if (v.length < H.length) continue;
+    const o = {}; H.forEach((h, k) => { o[h] = STR_COLS.has(h) ? v[k] : parseFloat(v[k]); });
+    let rec; try { rec = satellite.json2satrec(o); } catch { continue; }
+    if (!rec || rec.error) continue;
+    out.push({ name: o.OBJECT_NAME, rec, norad: o.NORAD_CAT_ID, intl: o.OBJECT_ID, epoch: Date.parse(o.EPOCH + 'Z'),
+      incl: o.INCLINATION, raan: o.RA_OF_ASC_NODE, ecc: o.ECCENTRICITY, argp: o.ARG_OF_PERICENTER, revs: o.MEAN_MOTION });
   }
   return out;
 }
@@ -104,19 +107,28 @@ async function loadGroup(g) {
   const key = 'tle:' + g; let cached = null;
   try { cached = JSON.parse(localStorage.getItem(key) || 'null'); } catch {}
   let text, t;
+  const tried = +(localStorage.getItem('try:' + g) || 0);
   if (cached && Date.now() - cached.t < CACHE_MS) { text = cached.text; t = cached.t; }
-  else {
+  else if (Date.now() - tried < CACHE_MS) {                 // policy: one request per 2-hour update, never retry
+    if (!cached) { status('درخواست اخیر برای این گروه ناموفق بود. طبق سیاست CelesTrak تا ۲ ساعت دیگر دوباره تلاش نمی‌شود.', true); return; }
+    text = cached.text; t = cached.t;
+  } else {
     try {
-      const r = await fetch(`${CELESTRAK}?GROUP=${encodeURIComponent(g)}&FORMAT=tle`);
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      text = await r.text(); t = Date.now();
-      try { localStorage.setItem(key, JSON.stringify({ t, text })); } catch {}
+      const r = await fetch(`${CELESTRAK}?GROUP=${encodeURIComponent(g)}&FORMAT=csv`);
+      try { localStorage.setItem('try:' + g, String(Date.now())); } catch {}
+      const body = await r.text();
+      if (!r.ok) {
+        if (r.status === 403 && /has not updated/i.test(body) && cached) { text = cached.text; t = cached.t; }   // not an error: nothing new yet
+        else throw new Error('HTTP ' + r.status + (body ? ' — ' + body.slice(0, 120) : ''));
+      } else if (!body.startsWith('OBJECT_NAME')) throw new Error('پاسخ نامعتبر از CelesTrak');
+      else { text = body; t = Date.now(); try { localStorage.setItem(key, JSON.stringify({ t, text })); } catch {} }
     } catch (e) {
-      if (!cached) { status('دریافت داده ناموفق بود: ' + e.message + '. اتصال را بررسی و دوباره تلاش کنید.', true); return; }
+      if (!cached) { status('دریافت داده ناموفق بود: ' + e.message, true); return; }
       text = cached.text; t = cached.t; status('اتصال برقرار نشد؛ از داده‌ٔ ذخیره‌شده استفاده می‌شود.', true);
     }
   }
-  records = parseTLE(text); fetchedAt = t; sel = -1;
+  records = parseCSV(text); fetchedAt = t; sel = -1;
+  if (!records.length) { status('داده‌ای قابل خواندن نبود (نسخهٔ satellite.js باید OMM را پشتیبانی کند).', true); return; }
   $('info').hidden = true; $('sig').hidden = true; marker.visible = false; orbitLine.visible = false;
   positions = new Float32Array(records.length * 3);
   if (points) { scene.remove(points); points.geometry.dispose(); }
@@ -206,7 +218,11 @@ async function loadSignals(r) {
     }
     card.append(t);
   } catch (e) {
-    if (sel >= 0 && records[sel].norad === id) card.lastChild.textContent = 'دریافت اطلاعات سیگنال ممکن نشد: ' + e.message;
+    if (sel >= 0 && records[sel].norad === id) {
+      const n = card.lastChild; n.textContent = 'خواندن مستقیم از SatNOGS از مرورگر ممکن نشد (' + e.message + '). ';
+      const a = document.createElement('a'); a.href = 'https://db.satnogs.org/search/?q=' + id; a.target = '_blank'; a.rel = 'noopener';
+      a.textContent = 'جست‌وجو در SatNOGS'; a.style.color = 'var(--sig)'; n.append(a);
+    }
   }
 }
 
