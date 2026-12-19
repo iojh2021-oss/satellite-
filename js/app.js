@@ -128,7 +128,7 @@ async function loadGroup(g) {
     }
   }
   records = parseCSV(text); fetchedAt = t; sel = -1;
-  if (!records.length) { status('داده‌ای قابل خواندن نبود (نسخهٔ satellite.js باید OMM را پشتیبانی کند).', true); return; }
+  if (!records.length) { status('داده‌ای قابل خواندن نبود (کتابخانهٔ satellite.js باید نسخهٔ ۶ یا بالاتر باشد).', true); return; }
   $('info').hidden = true; $('sig').hidden = true; marker.visible = false; orbitLine.visible = false;
   positions = new Float32Array(records.length * 3);
   if (points) { scene.remove(points); points.geometry.dispose(); }
@@ -143,7 +143,7 @@ async function loadGroup(g) {
 /* ---------- propagation ---------- */
 function updatePositions(date) {
   for (let i = 0; i < records.length; i++) {
-    const p = satellite.propagate(records[i].rec, date).position;
+    const pv = satellite.propagate(records[i].rec, date), p = pv && pv.position;
     if (p && p.x === p.x) { positions[i*3] = p.x * S; positions[i*3+1] = p.z * S; positions[i*3+2] = -p.y * S; records[i].ok = true; }
     else { positions[i*3] = positions[i*3+1] = positions[i*3+2] = 0; records[i].ok = false; }
   }
@@ -166,7 +166,7 @@ function select(i) {
   marker.visible = true; $('info').hidden = false;
   const period = 1440 / r.revs, N = 180, pts = [], d0 = lastDate.getTime();
   for (let k = 0; k < N; k++) {
-    const p = satellite.propagate(r.rec, new Date(d0 + k * period * 60e3 / N)).position;
+    const q = satellite.propagate(r.rec, new Date(d0 + k * period * 60e3 / N)), p = q && q.position;
     if (p) pts.push(new THREE.Vector3(p.x * S, p.z * S, -p.y * S));
   }
   orbitLine.geometry.dispose(); orbitLine.geometry = new THREE.BufferGeometry().setFromPoints(pts); orbitLine.visible = pts.length > 2;
@@ -176,7 +176,7 @@ function select(i) {
 function refreshInfo() {
   if (sel < 0) return; const r = records[sel];
   const pv = satellite.propagate(r.rec, lastDate);
-  if (!pv.position) { kv($('info'), r.name, [['وضعیت', 'مدار قابل محاسبه نیست (داده منقضی)']]); return; }
+  if (!pv || !pv.position) { kv($('info'), r.name, [['وضعیت', 'مدار قابل محاسبه نیست (داده منقضی)']]); return; }
   const g = satellite.eciToGeodetic(pv.position, satellite.gstime(lastDate));
   const v = pv.velocity, speedKms = Math.hypot(v.x, v.y, v.z);
   const n = r.revs * 2 * Math.PI / 86400, a = Math.cbrt(MU / (n * n));
