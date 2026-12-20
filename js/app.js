@@ -170,7 +170,7 @@ function select(i) {
     if (p) pts.push(new THREE.Vector3(p.x * S, p.z * S, -p.y * S));
   }
   orbitLine.geometry.dispose(); orbitLine.geometry = new THREE.BufferGeometry().setFromPoints(pts); orbitLine.visible = pts.length > 2;
-  refreshInfo(); loadSignals(r);
+  refreshInfo(); loadSignals(r); refreshLookAngles(); refreshPassList();
 }
 
 function refreshInfo() {
@@ -226,6 +226,112 @@ async function loadSignals(r) {
   }
 }
 
+/* ---------- observer, look angles, pass prediction ---------- */
+let observer = null;                                    // { lat, lon } degrees
+try { observer = JSON.parse(localStorage.getItem('observer') || 'null'); } catch {}
+if (observer) { $('obsLat').value = observer.lat; $('obsLon').value = observer.lon; }
+
+function saveObserver() {
+  const lat = parseFloat($('obsLat').value), lon = parseFloat($('obsLon').value);
+  if (!isFinite(lat) || !isFinite(lon)) { observer = null; return; }
+  observer = { lat, lon }; localStorage.setItem('observer', JSON.stringify(observer));
+}
+$('obsLat').addEventListener('change', () => { saveObserver(); refreshLookAngles(); refreshPassList(); });
+$('obsLon').addEventListener('change', () => { saveObserver(); refreshLookAngles(); refreshPassList(); });
+$('geoloc').onclick = () => {
+  if (!navigator.geolocation) { $('lookAngles').textContent = 'مرورگر موقعیت‌یابی را پشتیبانی نمی‌کند.'; return; }
+  navigator.geolocation.getCurrentPosition(
+    p => { $('obsLat').value = p.coords.latitude.toFixed(4); $('obsLon').value = p.coords.longitude.toFixed(4); saveObserver(); refreshLookAngles(); refreshPassList(); },
+    e => { $('lookAngles').textContent = 'دریافت موقعیت ممکن نشد: ' + e.message; }
+  );
+};
+
+function observerGd() {
+  if (!observer) return null;
+  return { longitude: satellite.degreesToRadians(observer.lon), latitude: satellite.degreesToRadians(observer.lat), height: 0 };
+}
+
+function currentLookAngles(r, date) {
+  const gd = observerGd(); if (!gd) return null;
+  const pv = satellite.propagate(r.rec, date); if (!pv || !pv.position) return null;
+  const gmst = satellite.gstime(date);
+  const posEcf = satellite.eciToEcf(pv.position, gmst), velEcf = satellite.eciToEcf(pv.velocity, gmst);
+  const obsEcf = satellite.geodeticToEcf(gd);
+  const look = satellite.ecfToLookAngles(gd, posEcf);
+  const doppler = satellite.dopplerFactor(obsEcf, posEcf, velEcf);
+  return { az: satellite.radiansToDegrees(look.azimuth), el: satellite.radiansToDegrees(look.elevation), range: look.rangeSat, doppler };
+}
+
+function refreshLookAngles() {
+  const box = $('lookAngles');
+  if (!observer) { box.textContent = 'برای زاویهٔ دید و پیش‌بینی عبور، موقعیت خود را بدهید.'; $('passList').textContent = ''; return; }
+  if (sel < 0) { box.textContent = 'یک ماهواره را برای دیدن زاویهٔ دید انتخاب کنید.'; return; }
+  const la = currentLookAngles(records[sel], lastDate);
+  if (!la) { box.textContent = 'قابل محاسبه نیست.'; return; }
+  const dl = ['سمت (Az)', f(((la.az % 360) + 360) % 360, 1) + '°', 'ارتفاع (El)', f(la.el, 1) + '°',
+    'فاصله', f(la.range, 0) + ' km', 'بالای افق', la.el > 0 ? 'بله' : 'خیر', 'ضریب داپلر', f(la.doppler, 6)];
+  let html = '<dl>'; for (let i = 0; i < dl.length; i += 2) html += `<dt>${dl[i]}</dt><dd>${dl[i+1]}</dd>`; html += '</dl>';
+  box.innerHTML = html;
+}
+
+function predictPasses(r, hours = 12, minElDeg = 0) {
+  const gd = observerGd(); if (!gd) return [];
+  const step = 30e3, start = Date.now(), end = start + hours * 3600e3;
+  const elAt = t => currentLookAngles(r, new Date(t))?.el ?? -90;
+  const passes = []; let prev = elAt(start), prevT = start, inPass = false, aosT = 0, peakT = start, peakEl = -90;
+  const refine = (loT, loUp, hiT) => { for (let i = 0; i < 16; i++) { const m = (loT + hiT) / 2, up = elAt(m) > minElDeg; if (up === loUp) loT = m; else hiT = m; } return (loT + hiT) / 2; };
+  for (let t = start + step; t <= end; t += step) {
+    const cur = elAt(t);
+    if (!inPass && cur > minElDeg && prev <= minElDeg) { aosT = refine(prevT, prev > minElDeg, t); inPass = true; peakT = t; peakEl = cur; }
+    if (inPass && cur > peakEl) { peakEl = cur; peakT = t; }
+    if (inPass && cur <= minElDeg && prev > minElDeg) {
+      const losT = refine(prevT, prev > minElDeg, t);
+      passes.push({ aos: aosT, los: losT, tca: peakT, maxEl: peakEl });
+      inPass = false;
+    }
+    prev = cur; prevT = t;
+  }
+  return passes;
+}
+
+function refreshPassList() {
+  if (!observer || sel < 0) return;
+  const passes = predictPasses(records[sel], 12, 5);
+  if (!passes.length) { $('passList').innerHTML = '<div class="note">در ۱۲ ساعت آینده عبوری بالاتر از ۵° یافت نشد.</div>'; return; }
+  const t = document.createElement('table');
+  t.innerHTML = '<tr><th>AOS</th><th>حداکثر ارتفاع</th><th>مدت</th></tr>';
+  for (const p of passes.slice(0, 6)) {
+    const tr = document.createElement('tr'), dur = Math.round((p.los - p.aos) / 60e3);
+    [new Date(p.aos).toLocaleTimeString('fa-IR'), f(p.maxEl, 0) + '°', dur + ' min'].forEach(c => { const td = document.createElement('td'); td.textContent = c; tr.append(td); });
+    t.append(tr);
+  }
+  $('passList').replaceChildren(Object.assign(document.createElement('div'), { className: 'note', textContent: 'محاسبه‌شده با SGP4 در مرورگر؛ تقریبی است.' }), t);
+}
+
+/* ---------- SDR ground-station relay (optional, self-hosted) ---------- */
+let station = null;
+try { station = JSON.parse(localStorage.getItem('station') || 'null'); } catch {}
+if (station) { $('stationUrl').value = station.url; $('stationKey').value = station.key; }
+$('stationSave').onclick = () => {
+  const url = $('stationUrl').value.trim().replace(/\/$/, ''), key = $('stationKey').value;
+  station = url ? { url, key } : null;
+  localStorage.setItem('station', JSON.stringify(station));
+  pollStation();
+};
+async function pollStation() {
+  const box = $('stationStatus');
+  if (!station) { box.textContent = 'ایستگاهی تنظیم نشده. این بخش کاملاً اختیاری است.'; return; }
+  try {
+    const r = await fetch(station.url + '/status', { headers: { 'X-API-Key': station.key } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const s = await r.json();
+    box.innerHTML = `آنلاین · زمان کارکرد ${f(s.uptime_s / 3600, 1)}h` +
+      (s.capturing ? `<br>در حال دریافت: ${s.capturing}` : '') +
+      (s.next_pass ? `<br>عبور بعدی: ${s.next_pass.satellite} — ${new Date(s.next_pass.aos).toLocaleString('fa-IR')}` : '');
+  } catch (e) { box.textContent = 'اتصال به ایستگاه ممکن نشد: ' + e.message + ' (CORS یا در دسترس‌نبودن relay را بررسی کنید)'; }
+}
+setInterval(pollStation, 30e3); pollStation();
+
 /* ---------- picking ---------- */
 function pick(px, py) {
   const w = canvas.clientWidth, h = canvas.clientHeight, v = new THREE.Vector3(), c = camera.position;
@@ -280,7 +386,7 @@ $('go').onclick = search; $('q').addEventListener('keydown', e => { if (e.key ==
 function frame() {
   const now = simNow();
   if (points && Date.now() - lastUpdate > (speed >= 60 ? 100 : 500)) {
-    updatePositions(now); lastUpdate = Date.now(); refreshInfo();
+    updatePositions(now); lastUpdate = Date.now(); refreshInfo(); refreshLookAngles();
     if (sel >= 0 && records[sel].ok) marker.position.set(positions[sel*3], positions[sel*3+1], positions[sel*3+2]);
     $('hud').innerHTML = `<b>UTC</b> ${now.toISOString().slice(0, 19).replace('T', ' ')} · <b>${records.length}</b> objects · data ${Math.round((Date.now() - fetchedAt) / 60e3)} min old`;
   }

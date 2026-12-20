@@ -1,0 +1,15 @@
+[Unit]
+Description=Satellite ground station (scheduler + relay API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/ground-station
+ExecStart=/home/pi/ground-station/.venv/bin/python3 run.py config.local.yaml
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

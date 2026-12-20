@@ -69,6 +69,30 @@
     <div id="status" class="note"></div>
     <div id="info" class="card sel" hidden></div>
     <div id="sig" class="card" hidden></div>
+
+    <div class="card">
+      <h2>موقعیت ناظر و پیش‌بینی عبور</h2>
+      <div class="row">
+        <button id="geoloc">موقعیت من</button>
+        <input id="obsLat" placeholder="عرض (°)" inputmode="decimal" style="max-width:90px">
+        <input id="obsLon" placeholder="طول (°)" inputmode="decimal" style="max-width:90px">
+      </div>
+      <div id="lookAngles" class="note" style="margin-top:8px"></div>
+      <div id="passList" class="note"></div>
+    </div>
+
+    <div class="card">
+      <h2>ایستگاه SDR (اختیاری، خودمیزبان)</h2>
+      <div class="row">
+        <input id="stationUrl" placeholder="آدرس relay، مثل https://xxxx.trycloudflare.com">
+      </div>
+      <div class="row">
+        <input id="stationKey" placeholder="X-API-Key" type="password">
+        <button id="stationSave">ذخیره</button>
+      </div>
+      <div id="stationStatus" class="note"></div>
+    </div>
+
     <p class="note">
       منبع داده: فهرست عمومی اجسام ردیابی‌شده (CelesTrak) و مدل SGP4. ماهواره‌های محرمانه یا بدون داده‌ٔ مداری عمومی در هیچ فهرست بازی نیستند و نمایش داده نمی‌شوند. دقت موقعیت چند کیلومتر است و با قدیمی‌شدن عناصر مداری کم می‌شود.
     </p>

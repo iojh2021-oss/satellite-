@@ -1,0 +1,41 @@
+# Ground station configuration. Copy to config.local.yaml and edit before running.
+
+station:
+  name: "my-station"
+  latitude_deg: 35.6892     # + north
+  longitude_deg: 51.3890    # + east
+  height_km: 1.2
+
+data_dir: "./data"          # captured telemetry/images land here
+cache_dir: "./cache"        # TLE cache (respects CelesTrak's 2h policy)
+
+# CelesTrak GP group(s) to track. One entry per gr_satellites-supported bird
+# you actually want to capture; keep this short, each group costs a fetch.
+tle_groups:
+  - "amateur"
+
+# Satellites to schedule captures for. `name` must match a gr_satellites
+# SatYAML entry (run `gr_satellites --list_satellites` to see the exact
+# names) or you can give a NORAD id, which gr_satellites also accepts.
+# `downlink_hz` is the nominal (un-doppler-shifted) carrier frequency; the
+# predictor reports the instantaneous Doppler-corrected value in /passes.
+satellites:
+  - name: "FUNcube-1"
+    norad: 39444
+    downlink_hz: 145935000
+
+min_elevation_deg: 10       # ignore low, noisy passes
+pass_margin_s: 45           # start capture this many seconds before AOS
+
+sdr:
+  # Passed to rtl_fm. Check `rtl_fm -h` on your system — flags are stable
+  # across versions but this is not re-verified here each run.
+  sample_rate_hz: 48000
+  gain: "auto"
+  device_index: 0
+  udp_port_base: 7373       # each simultaneous capture gets base+n
+
+relay:
+  host: "0.0.0.0"
+  port: 8787
+  api_key: "CHANGE-ME"      # required in the X-API-Key header for all requests
