@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تصاویر زمین — جست‌وجو و زوم</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Vazirmatn:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root{
+    --bg:#070b12; --panel:#0c131e; --line:#1b2a3f; --ink:#d7e0ea; --dim:#7d8ea3;
+    --sig:#5ad1e6; --warn:#ff7a6b;
+    --fa:'Vazirmatn',system-ui,sans-serif; --mono:'IBM Plex Mono',ui-monospace,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:var(--fa)}
+  #app{display:grid;grid-template-columns:1fr 360px;height:100%}
+  #map{height:100%}
+  aside{background:var(--panel);border-inline-end:1px solid var(--line);overflow:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+  h1{font-size:17px;margin:0;font-weight:600}
+  a{color:var(--sig)}
+  .back{font-size:13px;color:var(--dim);text-decoration:none}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  input,select,button{background:#0a1018;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font:inherit;font-size:14px}
+  input{flex:1;min-width:0}
+  button{cursor:pointer}
+  button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--sig);outline-offset:1px}
+  .card{border:1px solid var(--line);border-radius:8px;padding:12px}
+  .card h2{font-size:14px;margin:0 0 8px;font-weight:600}
+  .card p{font-size:12.5px;color:var(--dim);line-height:1.8;margin:6px 0}
+  label{font-size:13px;display:flex;align-items:center;gap:8px}
+  .badge{font:11px var(--mono);color:var(--sig);border:1px solid var(--sig);border-radius:4px;padding:1px 6px;direction:ltr}
+  .linklist{display:flex;flex-direction:column;gap:6px;font-size:13px}
+  #geoStatus{font-size:12.5px;color:var(--dim)}
+  @media (max-width:820px){
+    #app{grid-template-columns:1fr;grid-template-rows:55% 45%}
+    aside{border-inline-end:0;border-top:1px solid var(--line)}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="map"></div>
+  <aside>
+    <a class="back" href="index.html">← بازگشت به ردیاب ماهواره</a>
+    <h1>تصاویر زمین</h1>
+
+    <div class="card">
+      <h2>جست‌وجوی مکان</h2>
+      <div class="row">
+        <input id="q" placeholder="نام شهر، آدرس یا نقطه" aria-label="جست‌وجوی مکان">
+        <button id="go">برو</button>
+      </div>
+      <div id="geoStatus"></div>
+    </div>
+
+    <div class="card">
+      <h2>لایهٔ نقشه <span class="badge" id="layerBadge">ESRI</span></h2>
+      <label><input type="radio" name="layer" value="esri" checked> پایهٔ باجزئیات (Esri World Imagery)</label>
+      <p>وضوح تا زیر یک متر در شهرها، ولی <b>زنده نیست</b> — موزاییکی از عکس‌های دوره‌های مختلف، گاهی چندین سال قدیمی. برای تاریخ دقیق هر نقطه باید در viewer رسمی Esri بررسی شود.</p>
+      <label><input type="radio" name="layer" value="gibs"> روزانه / نزدیک‌به‌زنده (NASA GIBS)</label>
+      <p>تصویر واقعی همان روز یا دیروز از MODIS/VIIRS، وضوح ~250 متر (جزئیات شهر دیده نمی‌شود)، و در صورت ابر یا شب، تاریک/محو است.</p>
+      <div class="row" id="gibsControls" hidden>
+        <input type="date" id="gibsDate" style="max-width:170px">
+        <button id="gibsToday">امروز</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>واقعاً زنده، ولی فقط کل کرهٔ زمین</h2>
+      <p>این دو، هر ۱۰ دقیقه به‌روزرسانی می‌شوند، ولی زوم به یک نقطهٔ خاص ندارند — فقط نیم‌کرهٔ کامل.</p>
+      <div class="linklist">
+        <a href="https://www.star.nesdis.noaa.gov/GOES/fulldisk.php?sat=G19" target="_blank" rel="noopener">GOES-East (GOES-19) — زنده</a>
+        <a href="https://www.star.nesdis.noaa.gov/GOES/fulldisk.php?sat=G18" target="_blank" rel="noopener">GOES-West (GOES-18) — زنده</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>عکس تازه از یک نقطهٔ مشخص (پولی/ثبت‌نام)</h2>
+      <p>برای عکس واقعاً تازه (چند روز اخیر) از یک مختصات دقیق، باید از کاتالوگ ماهوارهٔ تجاری جست‌وجو یا سفارش داد. این‌ها لینک مستقیم به سرویس‌های واقعی‌اند؛ هیچ‌کدام از داخل همین صفحه قابل خودکارسازی نیستند.</p>
+      <div class="linklist">
+        <a href="https://browser.dataspace.copernicus.eu/" target="_blank" rel="noopener">Copernicus Browser — Sentinel-2، رایگان، ~۱۰ متر، هر ~۵ روز</a>
+        <a href="https://www.planet.com/" target="_blank" rel="noopener">Planet — روزانه، تجاری</a>
+        <a href="https://www.maxar.com/" target="_blank" rel="noopener">Maxar — زیر متر، سفارشی/تجاری</a>
+      </div>
+    </div>
+
+    <p style="font-size:12px;color:var(--dim);line-height:1.8">
+      هیچ سرویس رایگان و بدون ثبت‌نامی وجود ندارد که «همین الان» عکس با جزئیات خیابانی از هر نقطهٔ دلخواه بدهد. آنچه رایگان و بدون کلید است یا زنده است و وضوحش کم (GOES/GIBS)، یا باجزئیات است و زنده نیست (Esri). این صفحه هر دو را صادقانه کنار هم می‌گذارد.
+    </p>
+  </aside>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="js/imagery.js"></script>
+</body>
+</html>
